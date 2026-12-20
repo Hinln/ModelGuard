@@ -54,17 +54,17 @@ func connectionStatusForInterval(c guard.Config, count int, lastError string, lo
 		s.Message, s.NextAction = lastError, connectionNextAction(s.Code)
 	case loading && updated.IsZero():
 		s.State, s.Code = "checking", "connection_checking"
-		s.Message, s.NextAction = "正在连接管理端并读取授权账号", "等待连接结果，无需重复点击"
+		s.Message, s.NextAction = "正在连接管理端并读取全部 OpenAI 账号", "等待连接结果，无需重复点击"
 	case updated.IsZero():
 		s.State, s.Code = "checking", "connection_unverified"
-		s.Message, s.NextAction = "连接信息已保存，尚未验证", "加载账号以验证管理地址和读取权限"
+		s.Message, s.NextAction = "连接信息已保存，尚未验证", "保存连接以验证管理地址和读取权限"
 	case now.Sub(updated) > 3*interval:
 		s.State, s.Code = "stale", "accounts_stale"
-		s.Message, s.NextAction = "显示最近一次账号列表，更新尚未完成", "可重新加载账号；现有列表会保留"
+		s.Message, s.NextAction = "显示最近一次账号列表，更新尚未完成", "可重新保存连接；现有列表会保留"
 	default:
 		s.State, s.Code = "ready", "connection_ready"
-		s.Message = fmt.Sprintf("管理端已连接，已读取 %d 个授权账号", count)
-		s.NextAction = "选择需要监测的账号"
+		s.Message = fmt.Sprintf("管理端已连接，已读取 %d 个 OpenAI 授权账号", count)
+		s.NextAction = "确认监测策略并开启定时巡检"
 	}
 	return s
 }
@@ -110,7 +110,7 @@ func readinessStatus(c guard.Config, accounts []guard.AccountOption, connection 
 }
 
 func readinessStatusWithIndex(c guard.Config, byID map[int64]guard.AccountOption, connection ConnectionStatus, host bool, bridge bridgeInstallation, runtimeError string) ReadinessStatus {
-	s := ReadinessStatus{State: "ready", NextAction: "保存账号与策略后开始首轮检测", Checks: []ReadinessCheck{}}
+	s := ReadinessStatus{State: "ready", NextAction: "确认监测策略并开启定时巡检", Checks: []ReadinessCheck{}}
 	add := func(check ReadinessCheck) {
 		s.Checks = append(s.Checks, check)
 		if check.State == "blocked" && s.State == "ready" {
@@ -126,43 +126,42 @@ func readinessStatusWithIndex(c guard.Config, byID map[int64]guard.AccountOption
 	if runtimeError != "" {
 		add(ReadinessCheck{Code: "runtime_unavailable", State: "blocked", Label: "监测服务", Message: runtimeError, NextAction: "修复状态目录后重新保存配置"})
 	}
-	selected := []int64{}
-	for _, t := range c.Targets {
-		if t.Enabled {
-			selected = append(selected, t.AccountID)
-		}
-	}
-	if len(selected) == 0 {
-		add(ReadinessCheck{Code: "targets_required", State: "blocked", Label: "检测账号", Message: "尚未选择检测账号", NextAction: "勾选账号，确认请求模型与预期指纹"})
-		if connection.State == "ready" && runtimeError == "" {
-			s.State, s.NextAction = "choose_accounts", "勾选账号，确认请求模型与预期指纹"
-		}
-		return s
-	}
-	var missing, unsupported, oauth, api, inactive []int64
-	for _, id := range selected {
-		a, ok := byID[id]
-		if !ok {
-			missing = append(missing, id)
+	var oauth, api, unsupported, inactive []int64
+	for id, a := range byID {
+		if !a.Supported || a.Type != "oauth" {
 			continue
 		}
-		if !a.Supported {
-			unsupported = append(unsupported, id)
-		} else if a.Type == "oauth" {
-			oauth = append(oauth, id)
-		} else if a.Type == "apikey" {
-			api = append(api, id)
-		}
+		oauth = append(oauth, id)
 		if a.Status != "active" {
 			inactive = append(inactive, id)
 		}
 	}
-	// Failed or stale discovery is not evidence that an account was deleted.
-	if len(missing) > 0 && connection.State == "ready" {
-		add(ReadinessCheck{Code: "targets_not_visible", State: "blocked", Label: "账号授权范围", Message: "部分已选账号不在当前管理密钥的可见列表中", NextAction: "检查账号是否删除或密钥授权范围；重新选择后保存", AccountIDs: missing})
+	// API Key accounts are opt-in only; legacy OAuth target entries are
+	// overrides for the automatic OAuth scope and never create API targets.
+	for _, t := range c.Targets {
+		if !t.Enabled {
+			continue
+		}
+		a, ok := byID[t.AccountID]
+		if !ok || a.Type != "apikey" {
+			continue
+		}
+		api = append(api, t.AccountID)
+		if !a.Supported {
+			unsupported = append(unsupported, t.AccountID)
+		}
+		if a.Status != "active" {
+			inactive = append(inactive, t.AccountID)
+		}
+	}
+	if len(oauth) == 0 && len(api) == 0 {
+		add(ReadinessCheck{Code: "accounts_missing", State: "warning", Label: "监测账号", Message: "当前管理密钥范围内未发现 OpenAI OAuth 或已添加的 API Key 账号", NextAction: "确认管理密钥范围；需要 API Key 时在本控制台手动添加"})
+		if s.State == "ready" {
+			s.State, s.NextAction = "waiting_accounts", "等待账号加载，或手动添加 API Key 检测目标"
+		}
 	}
 	if len(unsupported) > 0 {
-		add(ReadinessCheck{Code: "targets_unsupported", State: "blocked", Label: "账号类型", Message: "部分账号不支持独立检测", NextAction: "请选择独立 OpenAI OAuth 或 API Key 账号", AccountIDs: unsupported})
+		add(ReadinessCheck{Code: "targets_unsupported", State: "blocked", Label: "API Key 目标", Message: "部分手动添加的账号不支持独立检测", NextAction: "移除不支持的 API Key 目标后保存", AccountIDs: unsupported})
 	}
 	if len(oauth) > 0 && !host {
 		add(ReadinessCheck{Code: "host_identity_unavailable", State: "blocked", Label: "OAuth 检测通道", Message: "宿主账号身份接口尚未连接", NextAction: "检查插件是否启用及宿主版本；接口恢复后可检测", AccountIDs: oauth})
@@ -170,11 +169,11 @@ func readinessStatusWithIndex(c guard.Config, byID map[int64]guard.AccountOption
 	if len(api) > 0 {
 		switch {
 		case !guard.IsLoopbackAdminURL(c.AdminURL):
-			add(ReadinessCheck{Code: "api_bridge_address", State: "blocked", Label: "API 检测通道", Message: "API 桥接要求本机 Sub2API 管理地址", NextAction: "使用本机 loopback 管理地址与实际监听端口", AccountIDs: api})
+			add(ReadinessCheck{Code: "api_bridge_address", State: "blocked", Label: "API Key 检测通道", Message: "API Key 桥接要求本机 Sub2API 管理地址", NextAction: "使用本机 loopback 管理地址与实际监听端口", AccountIDs: api})
 		case bridge.State != "installed":
-			add(ReadinessCheck{Code: "api_bridge_" + bridge.State, State: "blocked", Label: "API 检测通道", Message: bridge.Message, NextAction: "安装或修复本机 API 桥接，也可先只选择 OAuth 账号", AccountIDs: api})
+			add(ReadinessCheck{Code: "api_bridge_" + bridge.State, State: "blocked", Label: "API Key 检测通道", Message: bridge.Message, NextAction: "安装或修复本机 API Key 桥接，或不添加 API Key 目标", AccountIDs: api})
 		default:
-			add(ReadinessCheck{Code: "api_bridge_installed", State: "ready", Label: "API 检测通道", Message: bridge.Message, NextAction: "首轮检测将验证账号权限与上游 Responses API", AccountIDs: api})
+			add(ReadinessCheck{Code: "api_bridge_installed", State: "ready", Label: "API Key 检测通道", Message: bridge.Message, NextAction: "首轮检测将验证 API Key 账号权限与上游 Responses API", AccountIDs: api})
 		}
 	}
 	if len(inactive) > 0 {

@@ -6,12 +6,19 @@ import (
 	"github.com/cyeinfpro/ModelGuard/internal/fingerprint"
 )
 
+type GateInfo struct {
+	Code   string     `json:"code"`
+	Reason string     `json:"reason"`
+	Until  *time.Time `json:"until,omitempty"`
+}
+
 type Record struct {
 	AccountID      int64                 `json:"account_id"`
 	Model          string                `json:"model"`
 	Expected       string                `json:"expected"`
 	Status         Status                `json:"status"`
 	Reason         string                `json:"reason"`
+	Gate           *GateInfo             `json:"gate,omitempty"`
 	Failures       int                   `json:"failures"`
 	Unavailable    int                   `json:"unavailable"`
 	Inconclusive   int                   `json:"inconclusive"`
@@ -68,6 +75,7 @@ type State struct {
 func Transition(r *Record, verdict, reason string, now time.Time, c Config) bool {
 	r.CheckedAt = now
 	r.Reason = reason
+	r.Gate = nil
 	r.NextAt = now.Add(time.Duration(c.NormalSeconds) * time.Second)
 	if verdict == "match" || verdict == "family_match" {
 		r.Failures = 0
@@ -80,7 +88,9 @@ func Transition(r *Record, verdict, reason string, now time.Time, c Config) bool
 				r.RecoveryAt = now
 			}
 			r.Status = StatusRecovering
-			r.NextAt = now.Add(time.Duration(c.RetrySeconds) * time.Second)
+			// A plugin-paused account is retested on the configured quarantine
+			// cadence (5 minutes by default), including recovery confirmation.
+			r.NextAt = now.Add(time.Duration(c.QuarantineSeconds) * time.Second)
 			if due := r.RecoveryAt.Add(spacing); due.After(r.NextAt) {
 				r.NextAt = due
 			}
@@ -97,7 +107,11 @@ func Transition(r *Record, verdict, reason string, now time.Time, c Config) bool
 	}
 	r.RecoveryPasses = 0
 	r.RecoveryAt = time.Time{}
-	r.NextAt = now.Add(time.Duration(c.RetrySeconds) * time.Second)
+	nextSeconds := c.RetrySeconds
+	if r.Hold {
+		nextSeconds = c.QuarantineSeconds
+	}
+	r.NextAt = now.Add(time.Duration(nextSeconds) * time.Second)
 	switch verdict {
 	case "mismatch":
 		r.Failures++

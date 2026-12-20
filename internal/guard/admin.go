@@ -15,19 +15,43 @@ import (
 )
 
 type Account struct {
-	OutboundProxy string         `json:"-"`
-	ID            int64          `json:"id"`
-	Name          string         `json:"name"`
-	Platform      string         `json:"platform"`
-	Type          string         `json:"type"`
-	Status        string         `json:"status"`
-	Schedulable   bool           `json:"schedulable"`
-	UpdatedAt     string         `json:"updated_at"`
-	ExpiresAt     *time.Time     `json:"expires_at"`
-	ParentID      *int64         `json:"parent_account_id"`
-	ProxyID       *int64         `json:"proxy_id"`
-	Credentials   map[string]any `json:"credentials"`
-	Extra         map[string]any `json:"extra"`
+	OutboundProxy    string         `json:"-"`
+	ID               int64          `json:"id"`
+	Name             string         `json:"name"`
+	Platform         string         `json:"platform"`
+	Type             string         `json:"type"`
+	Status           string         `json:"status"`
+	Schedulable      bool           `json:"schedulable"`
+	UpdatedAt        string         `json:"updated_at"`
+	ExpiresAt        *time.Time     `json:"expires_at"`
+	ParentID         *int64         `json:"parent_account_id"`
+	ProxyID          *int64         `json:"proxy_id"`
+	RateLimitedAt    *time.Time     `json:"rate_limited_at"`
+	RateLimitResetAt *time.Time     `json:"rate_limit_reset_at"`
+	OverloadUntil    *time.Time     `json:"overload_until"`
+	Credentials      map[string]any `json:"credentials"`
+	Extra            map[string]any `json:"extra"`
+}
+
+// UnmarshalJSON accepts the Sub2API 0.2.30 admin DTO where expires_at is Unix
+// seconds, while retaining compatibility with older hosts that serialize an
+// RFC3339 string. Null remains a nil account-expiry timestamp.
+func (a *Account) UnmarshalJSON(data []byte) error {
+	type plain Account
+	var aux struct {
+		*plain
+		ExpiresAt json.RawMessage `json:"expires_at"`
+	}
+	aux.plain = (*plain)(a)
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	expires, err := parseFlexibleTimeJSON(aux.ExpiresAt)
+	if err != nil {
+		return err
+	}
+	a.ExpiresAt = expires
+	return nil
 }
 type Admin interface {
 	Account(context.Context, int64) (Account, error)

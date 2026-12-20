@@ -103,18 +103,20 @@ func TestPauseAndAutomaticRecoveryEndToEnd(t *testing.T) {
 		t.Fatal("two-pass automatic recovery failed")
 	}
 }
-func TestManagedExternalPauseRequiresTwoPasses(t *testing.T) {
+func TestExternalPauseIsNotAdoptedIntoAutoRecovery(t *testing.T) {
 	e, a, v, calls := fixture(t)
 	*v = "match"
 	a.account.Schedulable = false
 	tick(t, e)
-	if a.resumes != 0 || !e.Store.State.Records[1].Hold {
-		t.Fatal("must retain pause until two rounds")
+	r := e.Store.State.Records[1]
+	if r == nil || r.Hold || r.Status != StatusSkipped || r.Gate == nil || r.Gate.Code != "external_pause" || *calls != 0 || a.resumes != 0 {
+		t.Fatal("external pause must be skipped, not adopted for auto-recovery")
 	}
+	a.account.Schedulable = true
 	a.account.UpdatedAt = "background-update"
 	tick(t, e)
-	if a.resumes != 1 || !a.account.Schedulable || *calls != 2 {
-		t.Fatal("managed pause not recovered after two matches")
+	if r.Status != StatusPassed || r.Hold || a.resumes != 0 || *calls != 1 {
+		t.Fatal("externally resumed account should return to normal monitoring without an automatic resume")
 	}
 }
 func TestLegacyProtectionMigratesWithTwoFreshPasses(t *testing.T) {
@@ -328,8 +330,8 @@ func TestConfigRejectsUnknownAndUnknownReferences(t *testing.T) {
 		}
 	}
 	c, err := ParseConfig([]byte(`{}`), d)
-	if err != nil || c.Enabled || c.AutoPause || !c.AutoRecover {
-		t.Fatal("unsafe defaults")
+	if err != nil || c.Enabled || !c.AutoPause || !c.AutoRecover || c.QuarantineSeconds != 300 || c.DailyRequests < 20000 || c.PolicyVersion != CurrentPolicyVersion {
+		t.Fatal("legacy/default policy migration did not apply")
 	}
 }
 func TestStateContainsNoCredentialsOrAnswers(t *testing.T) {

@@ -160,6 +160,7 @@ func TestStopCurrentCancelsAndRetainsExistingPause(t *testing.T) {
 	a := base.accounts[1]
 	a.Schedulable = false
 	base.accounts[1] = a
+	e.Store.State.Records[1] = &Record{AccountID: 1, Model: "gpt-6.1-terra", Expected: "gpt-6.1-terra", Hold: true, Status: StatusQuarantined, PausedAt: time.Now()}
 	started := make(chan int64, 2)
 	e.Evaluate = func(ctx context.Context, a Account, _ Target) (*fingerprint.Analysis, string, error) {
 		started <- a.ID

@@ -6,7 +6,10 @@
   "author": "cyeinfpro",
   "requires": {
     "sub2api": ">=0.2.19 <0.3.0",
-    "recommended_sub2api_version": "0.2.19",
+    "recommended_sub2api_version": "0.2.30-vexlune.1",
+    "tested_sub2api_versions": [
+      "0.2.30-vexlune.1"
+    ],
     "plugin_protocol": 1,
     "transport_api": 1,
     "ui_bridge": 1

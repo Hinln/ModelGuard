@@ -6,20 +6,29 @@ import (
 	"fmt"
 	"github.com/cyeinfpro/ModelGuard/internal/metadata"
 	"sort"
+	"time"
 )
 
 // Only these public fields leave discovery. Never include credentials, proxy
 // passwords or arbitrary account metadata in plugin status / iframe messages.
 type AccountOption struct {
-	GroupIDs          []int64 `json:"group_ids"`
-	ID                int64   `json:"id"`
-	Name              string  `json:"name"`
-	Type              string  `json:"type"`
-	Status            string  `json:"status"`
-	Schedulable       bool    `json:"schedulable"`
-	Supported         bool    `json:"supported"`
-	SuggestedModel    string  `json:"suggested_model"`
-	SuggestedExpected string  `json:"suggested_expected"`
+	GroupIDs               []int64    `json:"group_ids"`
+	ID                     int64      `json:"id"`
+	Name                   string     `json:"name"`
+	Type                   string     `json:"type"`
+	Status                 string     `json:"status"`
+	Schedulable            bool       `json:"schedulable"`
+	Supported              bool       `json:"supported"`
+	SuggestedModel         string     `json:"suggested_model"`
+	SuggestedExpected      string     `json:"suggested_expected"`
+	PlanType               string     `json:"plan_type,omitempty"`
+	SubscriptionExpiresAt  *time.Time `json:"subscription_expires_at,omitempty"`
+	Usage5h                *float64   `json:"codex_5h_used_percent,omitempty"`
+	Usage7d                *float64   `json:"codex_7d_used_percent,omitempty"`
+	Reset5h                *time.Time `json:"codex_5h_reset_at,omitempty"`
+	Reset7d                *time.Time `json:"codex_7d_reset_at,omitempty"`
+	RateLimitResetAt       *time.Time `json:"rate_limit_reset_at,omitempty"`
+	OverloadUntil          *time.Time `json:"overload_until,omitempty"`
 }
 
 func (a *AdminClient) ListAccounts(ctx context.Context) ([]AccountOption, error) {
@@ -32,14 +41,18 @@ func (a *AdminClient) ListAccounts(ctx context.Context) ([]AccountOption, error)
 	for page := 1; page <= 100; page++ {
 		var data struct {
 			Items []struct {
-				GroupIDs    []int64 `json:"group_ids"`
-				ID          int64   `json:"id"`
-				Name        string  `json:"name"`
-				Platform    string  `json:"platform"`
-				Type        string  `json:"type"`
-				Status      string  `json:"status"`
-				Schedulable bool    `json:"schedulable"`
-				ParentID    *int64  `json:"parent_account_id"`
+				GroupIDs         []int64        `json:"group_ids"`
+				ID               int64          `json:"id"`
+				Name             string         `json:"name"`
+				Platform         string         `json:"platform"`
+				Type             string         `json:"type"`
+				Status           string         `json:"status"`
+				Schedulable      bool           `json:"schedulable"`
+				ParentID         *int64         `json:"parent_account_id"`
+				Credentials      map[string]any `json:"credentials"`
+				Extra            map[string]any `json:"extra"`
+				RateLimitResetAt *time.Time     `json:"rate_limit_reset_at"`
+				OverloadUntil    *time.Time     `json:"overload_until"`
 			} `json:"items"`
 			Total *int `json:"total"`
 			Pages int  `json:"pages"`
@@ -71,6 +84,13 @@ func (a *AdminClient) ListAccounts(ctx context.Context) ([]AccountOption, error)
 				option.SuggestedModel = metadata.Defaults.APIModel
 				option.SuggestedExpected = metadata.Defaults.APIExpected
 			}
+			quota := readQuotaSnapshot(x.Credentials, x.Extra)
+			option.PlanType = quota.PlanType
+			option.SubscriptionExpiresAt = quota.SubscriptionExpiresAt
+			option.Usage5h, option.Usage7d = quota.Usage5h, quota.Usage7d
+			option.Reset5h, option.Reset7d = quota.Reset5h, quota.Reset7d
+			option.RateLimitResetAt = x.RateLimitResetAt
+			option.OverloadUntil = x.OverloadUntil
 			out = append(out, option)
 		}
 		if len(seen) > *data.Total {

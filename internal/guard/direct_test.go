@@ -68,8 +68,14 @@ func TestManualManagedPauseUsesSameTwoPassRule(t *testing.T) {
 	for _, verdict := range []string{"match", "mismatch", "indeterminate"} {
 		t.Run(verdict, func(t *testing.T) {
 			e, a, v, calls := fixture(t)
+			// Establish a plugin-owned pause so manual retests exercise the
+			// managed recovery path rather than an external pause.
+			*v = "mismatch"
+			tick(t, e)
+			if !e.Store.State.Records[1].Hold || a.account.Schedulable {
+				t.Fatal("fixture did not create a plugin-owned pause")
+			}
 			*v = verdict
-			a.account.Schedulable = false
 			for i := 0; i < 2; i++ {
 				if err := e.tickTargets(context.Background(), time.Now(), e.Config.Targets, true); err != nil {
 					t.Fatal(err)
@@ -79,7 +85,7 @@ func TestManualManagedPauseUsesSameTwoPassRule(t *testing.T) {
 			if verdict == "match" {
 				want = 1
 			}
-			if *calls != 2 || a.pauses != 0 || a.resumes != want {
+			if *calls != 3 || a.pauses != 1 || a.resumes != want {
 				t.Fatal("manual management verdict not enforced")
 			}
 		})

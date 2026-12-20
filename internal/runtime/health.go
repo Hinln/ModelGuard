@@ -41,9 +41,11 @@ type healthStatus struct {
 	TargetCount              int                               `json:"target_count"`
 	Targets                  []guard.Target                    `json:"targets"`
 	ConfiguredTargets        []guard.Target                    `json:"configured_targets"`
+	ScopeMode                string                            `json:"scope_mode"`
 	GroupIDs                 []int64                           `json:"group_ids"`
 	GroupSyncPendingIDs      []int64                           `json:"group_sync_pending_ids"`
 	GroupSyncError           string                            `json:"group_sync_error"`
+	TargetSyncError          string                            `json:"target_sync_error"`
 	MonitoringState          string                            `json:"monitoring_state"`
 	AccountsRevision         string                            `json:"accounts_revision"`
 	AccountsError            string                            `json:"accounts_error"`
@@ -86,6 +88,7 @@ func (p *Plugin) Health(ctx context.Context, _ *v1.HealthRequest) (*v1.HealthRes
 	listError, loading, updated, checked := p.accountsError, p.accountsLoading, p.accountsUpdated, p.accountsChecked
 	pending, pendingStop, runtimeError := p.pendingManual, p.pendingStop, p.runtimeError
 	groupPending, groupError := append([]int64{}, p.groupSyncPending...), p.groupSyncError
+	targetSyncError := p.targetSyncError
 	interval, suspended := p.discoveryInterval, p.discoverySuspended
 	p.mu.RUnlock()
 	if accountsRaw == nil || encodedCount != len(accounts) {
@@ -136,8 +139,8 @@ func (p *Plugin) Health(ctx context.Context, _ *v1.HealthRequest) (*v1.HealthRes
 		ManualBusy: e != nil && e.ManualBusy.Load(), ManualQueued: e != nil && e.ManualQueued.Load(), BatchBusy: e != nil && e.BatchBusy.Load(),
 		HostIdentityAvailable: host,
 		APIBridgeReady:        bridge.State == "installed", APIBridgeState: bridge.State, APIBridgeMessage: bridge.Message,
-		TargetCount: count, Targets: cfg.Targets, ConfiguredTargets: configuredTargets,
-		GroupIDs: cfg.GroupIDs, GroupSyncPendingIDs: groupPending, GroupSyncError: groupError, MonitoringState: mode,
+		TargetCount: count, Targets: cfg.Targets, ConfiguredTargets: configuredTargets, ScopeMode: "all_oauth",
+		GroupIDs: cfg.GroupIDs, GroupSyncPendingIDs: groupPending, GroupSyncError: groupError, TargetSyncError: targetSyncError, MonitoringState: mode,
 		AccountsRevision: revision, AccountsError: listError, AccountsLoading: loading, AccountsUpdatedAt: updated, AccountsCheckedAt: checked,
 		DiscoveryIntervalSeconds: int64(interval / time.Second), DiscoverySuspended: suspended, Defaults: metadata.Defaults, Forward: p.forwardStats.snapshot(),
 	}

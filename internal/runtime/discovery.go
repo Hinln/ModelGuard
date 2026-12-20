@@ -10,16 +10,12 @@ import (
 )
 
 const (
-	manualDiscoveryInterval = 120 * time.Second
-	groupDiscoveryInterval  = 15 * time.Second
-	discoveryMaxBackoff     = 300 * time.Second
+	scopeDiscoveryInterval = 60 * time.Second
+	discoveryMaxBackoff    = 300 * time.Second
 )
 
-func baseDiscoveryInterval(c guard.Config) time.Duration {
-	if len(c.GroupIDs) > 0 {
-		return groupDiscoveryInterval
-	}
-	return manualDiscoveryInterval
+func baseDiscoveryInterval(guard.Config) time.Duration {
+	return scopeDiscoveryInterval
 }
 
 func discoveryDelay(c guard.Config, failures int, err error) (time.Duration, bool) {

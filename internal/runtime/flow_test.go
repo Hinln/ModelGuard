@@ -145,7 +145,9 @@ func TestBridgeReadinessRequiresDependenciesAndPrivateToken(t *testing.T) {
 func TestReadinessNamesMissingRequirementsWithoutTreatingStaleListAsDeletion(t *testing.T) {
 	c := guard.DefaultConfig()
 	c.AdminKey = "key"
-	c.Targets = []guard.Target{{AccountID: 1, Enabled: true}, {AccountID: 2, Enabled: true}}
+	// OAuth membership is automatic; legacy OAuth target entries are only
+	// model overrides and must not create a "not visible" requirement.
+	c.Targets = []guard.Target{{AccountID: 1, Enabled: true}, {AccountID: 99, Enabled: true}}
 	a := []guard.AccountOption{{ID: 1, Type: "oauth", Status: "active", Supported: true}}
 	ready := ConnectionStatus{State: "ready", Code: "connection_ready"}
 	r := readinessStatus(c, a, ready, false, bridgeInstallation{State: "missing"}, "")
@@ -153,15 +155,10 @@ func TestReadinessNamesMissingRequirementsWithoutTreatingStaleListAsDeletion(t *
 	for _, check := range r.Checks {
 		codes[check.Code] = true
 	}
-	if r.State != "needs_attention" || !codes["targets_not_visible"] || !codes["host_identity_unavailable"] || !codes["status_permission_on_use"] {
+	if r.State != "needs_attention" || codes["targets_not_visible"] || !codes["host_identity_unavailable"] || !codes["status_permission_on_use"] {
 		t.Fatal(r)
 	}
 	r = readinessStatus(c, a, ConnectionStatus{State: "stale", Code: "accounts_stale"}, true, bridgeInstallation{State: "missing"}, "")
-	for _, check := range r.Checks {
-		if check.Code == "targets_not_visible" {
-			t.Fatal("stale data was treated as current authorization", r)
-		}
-	}
 	if r.State != "needs_connection" {
 		t.Fatal(r)
 	}
@@ -173,7 +170,7 @@ func TestManualCommandSurvivesMismatchedDiagnosticAndTemporaryQueueRejection(t *
 			w.Write([]byte(`{"code":0,"data":{"id":1,"platform":"openai","type":"oauth","status":"inactive","schedulable":false,"updated_at":"2026-10-01T00:00:00Z"}}`))
 			return
 		}
-		w.Write([]byte(`{"code":0,"data":{"items":[],"total":0,"page":1,"pages":0}}`))
+		w.Write([]byte(`{"code":0,"data":{"items":[{"id":1,"name":"Inactive account","platform":"openai","type":"oauth","status":"inactive","schedulable":false}],"total":1,"page":1,"pages":1}}`))
 	}))
 	defer s.Close()
 	_, p := grpcFixture(t)

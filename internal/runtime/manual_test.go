@@ -20,7 +20,7 @@ func TestManualCommandNeedsLiveSaveThenCommittedDiagnostic(t *testing.T) {
 			w.Write([]byte(`{"code":0,"data":{"id":1,"platform":"openai","type":"oauth","status":"active","schedulable":false}}`))
 			return
 		}
-		w.Write([]byte(`{"code":0,"data":{"items":[],"total":0,"page":1,"pages":0}}`))
+		w.Write([]byte(`{"code":0,"data":{"items":[{"id":1,"name":"Manual account","platform":"openai","type":"oauth","status":"active","schedulable":false}],"total":1,"page":1,"pages":1}}`))
 	}))
 	defer s.Close()
 	_, p := grpcFixture(t)
@@ -133,7 +133,7 @@ func TestScheduledBatchAllowsSoftConfigButPreventsHardRestart(t *testing.T) {
 			w.Write([]byte(`{"code":0,"data":{"id":1,"platform":"openai","type":"oauth","status":"active","schedulable":false}}`))
 			return
 		}
-		w.Write([]byte(`{"code":0,"data":{"items":[],"total":0,"page":1,"pages":0}}`))
+		w.Write([]byte(`{"code":0,"data":{"items":[{"id":1,"name":"Blocked account","platform":"openai","type":"oauth","status":"active","schedulable":false}],"total":1,"page":1,"pages":1}}`))
 	}))
 	defer server.Close()
 	defer close(release)
@@ -147,6 +147,15 @@ func TestScheduledBatchAllowsSoftConfigButPreventsHardRestart(t *testing.T) {
 		t.Fatal(r)
 	}
 	before := p.engine
+	if _, err := p.refreshAccounts(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	// The startup discovery loop may supersede this manual refresh; wait for
+	// either publication before queuing work, as the console waits for status.
+	deadline := time.Now().Add(2 * time.Second)
+	for len(before.ManagedTargets()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	grace := uniqueTopLevelKeys(t, before.Snapshot())["startup_ready_at"]
 	if err := before.RequestManual("blocked-administrative-read"); err != nil {
 		t.Fatal(err)

@@ -1,19 +1,334 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>模型哨兵 · ModelGuard</title><link rel="stylesheet" href="style.css"></head>
-<body><a class="skip-link" href="#monitorSection">跳到监测账号</a>
-<main id="app" data-onboarding="false">
-<header><div class="brand"><span class="brand-mark" aria-hidden="true">M</span><div><span class="eyebrow">MODELGUARD</span><h1>模型哨兵</h1></div><span id="connection" class="badge" data-tone="neutral">正在连接宿主</span></div><div class="header-actions"><button id="manageAccounts" type="button" class="secondary" aria-controls="configPanel" aria-expanded="false">管理账号与设置</button><button id="stopNow" type="button" class="secondary" hidden>停止当前检测</button><button id="runNow" type="button" aria-describedby="runHint"><span id="runLabel">立即检测</span></button></div></header>
-<div id="message" role="status" aria-live="polite" aria-atomic="true"></div>
-<section class="run-panel" id="runPanel" aria-labelledby="runTitle" data-status="connecting"><div class="run-copy"><span class="status-dot" aria-hidden="true"></span><div class="run-text"><span class="eyebrow">监测工作台</span><h2 id="runTitle">正在连接监测服务</h2><p id="runHint">首次连接后，选择账号即可开始。</p></div><span id="runCount" class="run-count"></span></div><div id="runProgress" class="progress-track" role="progressbar" aria-label="本轮检测进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><div id="runFill"></div></div><div class="workspace-meta"><span id="freshness">等待首次同步</span><span id="windowStats" hidden></span><span id="policySummary">先观察，再决定是否自动暂停</span><button id="refresh" type="button" class="text-button">刷新状态</button></div></section>
-<nav id="setupSteps" class="setup-steps" aria-label="接入步骤" hidden><button type="button" id="stepConnect" class="step-link" data-step="1"><span>1</span><div><strong>连接管理端</strong><small id="stepConnectHint">填写地址与访问密钥</small></div></button><button type="button" id="stepAccounts" class="step-link" data-step="2"><span>2</span><div><strong>选择账号</strong><small id="stepAccountsHint">使用推荐的检测设置</small></div></button><button type="button" id="stepReview" class="step-link" data-step="3"><span>3</span><div><strong>开始监测</strong><small id="stepReviewHint">确认自动处理方式</small></div></button></nav>
-<section id="monitorSection" class="monitor-section" aria-labelledby="monitorTitle"><div class="section-head"><div><h2 id="monitorTitle">监测账号</h2><p class="section-caption">当前结果、调度状态与下一步，一眼看清。</p></div><div class="summary-strip"><span><strong id="targetCount">0</strong> 个监测</span><span><strong id="holdCount">0</strong> 个隔离</span><span><strong id="recoverCount">0</strong> 个恢复确认</span></div></div><p id="lastError" class="notice warning" role="status" hidden></p><div class="monitor-toolbar" id="monitorToolbar"><input id="monitorSearch" type="search" aria-label="搜索监测账号" placeholder="搜索监测账号"><select id="monitorFilter" aria-label="筛选监测状态"><option value="all">全部状态</option><option value="attention">需要关注</option><option value="active">检测与排队</option><option value="held">本插件暂停</option></select><span id="monitorSummary" class="hint"></span></div><div class="table-scroll"><table class="monitor-table"><thead><tr><th scope="col">账号</th><th scope="col">当前调度</th><th scope="col">检测结果</th><th scope="col">接下来</th></tr></thead><tbody id="records"></tbody></table></div><p class="footnote">指纹是参考库内的统计相似度。超时、拒答与样本不足会重试，不会作为指纹不符。</p></section>
-<section class="settings-section"><details id="configPanel"><summary><span>账号与设置</span><span id="settingsHint">按需调整</span></summary><form id="configForm"><fieldset id="settings">
-<section class="setup-section" id="connectSection" aria-labelledby="connectTitle"><div class="step-heading"><span class="step-number">01</span><div><h2 id="connectTitle">连接管理端</h2><p>填写当前 Sub2API 的管理地址和管理员访问密钥。</p></div></div><div class="grid connection-grid"><label>管理地址<input id="admin_url" type="url" value="http://127.0.0.1:8080" autocomplete="url" spellcheck="false" required><small>插件运行环境能访问的地址，通常保持默认即可。</small></label><label>管理员访问密钥<span class="secret-field"><input id="admin_key" type="password" autocomplete="new-password" placeholder="粘贴管理员访问密钥" spellcheck="false" required><button id="toggleKey" type="button" class="icon-button" aria-label="显示管理员访问密钥" aria-pressed="false">显示</button></span><small>需授权要监测的账号，以及 accounts.read、accounts.status 权限。</small></label></div><div class="connection-actions"><button id="connectAccounts" type="button">保存连接并加载账号</button><button id="diagnose" type="button" class="text-button">检查已保存的连接</button><span id="connectionFeedback" class="hint" role="status"></span></div><div id="connectionGuide" class="notice" hidden></div></section>
-<section class="setup-section" id="accountsSection" aria-labelledby="accountsTitle"><div class="step-heading"><span class="step-number">02</span><div><h2 id="accountsTitle">选择要监测的账号</h2><p>勾选账号即可，检测模型默认采用推荐设置。</p></div><button id="refreshAccounts" class="text-button" type="button">重新加载</button></div><details class="sub-panel"><summary>按分组持续同步账号</summary><div class="grid"><label>管理分组 ID<input id="group_ids" placeholder="例如 12, 34" pattern="[0-9,，\s]*"><small>逗号或空格分隔的正整数，最多 100 个；留空使用手选账号。按分组模式以当前成员为准，删除或移出分组不会恢复。</small></label><label>新成员请求模型<input id="group_model" spellcheck="false"></label><label>新成员预期指纹<input id="group_expected" spellcheck="false"></label></div><p class="hint">两个模板字段均留空时，新成员先等待配置，不自动发起检测。手选列表用于保留已有账号的模型设置，不扩大指定分组范围。</p><p id="groupSyncStatus" class="notice" hidden></p></details><p id="accountsPending" class="notice" hidden>先完成上面的管理端连接，账号会自动出现在这里。</p><div class="account-toolbar"><input id="accountSearch" type="search" placeholder="搜索账号名称或 ID" aria-label="筛选账号"><select id="accountFilter" aria-label="账号范围"><option value="all">全部账号</option><option value="selected">已选择</option><option value="schedulable">可调度</option><option value="supported">可监测</option></select></div><div class="selection-bar"><span id="selectionSummary">尚未选择账号</span><div><button id="selectVisible" type="button" class="text-button">选择当前结果</button><button id="clearSelection" type="button" class="text-button">清空选择</button><button id="applyRecommended" type="button" class="text-button">已选账号使用推荐设置</button></div></div><p id="noResults" class="empty" hidden>没有符合条件的账号，试试其他名称或清除筛选。</p><p id="accountError" class="notice warning" role="status" hidden></p><div class="table-scroll" role="region" aria-label="可滚动的账号选择列表" tabindex="0"><table class="targets"><thead><tr><th scope="col">监测</th><th scope="col">账号</th><th scope="col">当前状态</th><th scope="col">检测设置</th></tr></thead><tbody id="targets"></tbody></table></div><div class="account-bottom"><span id="accountSummary" class="hint">连接后自动读取授权范围内的账号</span><button id="reviewSelection" type="button" class="secondary">下一步：确认监测方式</button></div></section>
-<section class="setup-section" id="reviewSection" aria-labelledby="reviewTitle"><div class="step-heading"><span class="step-number">03</span><div><h2 id="reviewTitle">选择监测方式</h2><p>先确认自动处理方式，随时可以调整。</p></div></div><div class="policy-options"><label class="policy-option"><input id="enabled" type="checkbox"><span><strong>定时巡检</strong><small>按设定间隔在后台检测，关闭后仍可手动检测。</small></span></label><label class="policy-option"><input id="auto_pause" type="checkbox"><span><strong>指纹不符时自动暂停</strong><small>一轮完整采样确认不符后暂停新调度；关闭后不新增暂停。</small></span></label><label class="policy-option"><input id="auto_recover" type="checkbox" checked><span><strong>恢复后自动放行</strong><small>管理中的暂停账号连续两轮有效通过后恢复，包括手动/其他系统暂停。删除、移出分组或未启用管理的账号不恢复。</small></span></label></div><div class="basic-policy"><label>正常巡检间隔<select id="intervalPreset"><option value="1800">每 30 分钟 · 推荐</option><option value="900">每 15 分钟</option><option value="3600">每 1 小时</option><option value="custom">自定义</option></select></label><div><strong id="timingSummary">失败后 2 分钟重试 · 暂停后每 6 小时复测</strong><p class="hint">每个账号每轮 3 份有效样本，失败样本最多再试 2 次。</p></div></div><p id="reviewSummary" class="notice">选择账号后即可开始。</p><details id="policyPanel" class="sub-panel"><summary>调整并发、重试与请求预算</summary><div class="grid timing"><label>并行账号数<input id="concurrency" type="number" min="1" max="8" value="3" required><small>同时检测 1–8 个账号。</small></label><label>正常间隔（秒）<input id="normal_seconds" type="number" min="300" max="86400" value="1800" required></label><label>失败重试 / 恢复确认（秒）<input id="retry_seconds" type="number" min="60" max="86400" value="120" required></label><label>恢复确认最短间隔（秒）<input id="recovery_spacing_seconds" type="number" min="0" max="604800" value="0" required><small>0 延用失败重试间隔；1800 表示两轮恢复确认至少间隔 30 分钟。</small></label><label>暂停后的复测间隔（秒）<input id="quarantine_seconds" type="number" min="300" max="604800" value="21600" required></label><label>单次请求超时（秒）<input id="timeout_seconds" type="number" min="10" max="600" value="180" required></label><label>每日请求上限<input id="daily_requests" type="number" min="3" max="10000" value="2000" required><small>到达上限后等待预算重置。</small></label></div><label class="policy-option family-policy"><input id="family_match" type="checkbox"><span><strong>允许家族级匹配</strong><small>默认关闭。参考库家族（如 GPT）可能跨代、跨档位。开启后，同家族且预期模型位于前两名时可判为家族一致；这会放宽通过标准。</small></span></label></details><details class="sub-panel"><summary>部署与兼容信息</summary><label>状态目录<input id="data_dir" value="/app/data/sub2api-account-guard" required></label><p class="hint">API Key 账号需要本机凭据桥接，并支持 Responses API。OAuth 账号使用宿主提供的身份。未安装桥接时，可先监测 OAuth 账号。</p></details></section>
-<div class="actions"><span id="saveState" class="save-state" role="status">已保存</span><div><button id="discard" class="text-button" type="button">撤销修改</button><button id="save" type="submit">保存修改</button><button id="startSetup" type="button" hidden>保存并开始首次检测</button></div></div>
-</fieldset></form></details></section>
-<section class="diagnostics-section"><details id="diagnosticsPanel"><summary><span>活动记录与诊断</span><span class="summary-hint">需要时再查看</span></summary><div class="diagnostic-meta"><span>今日请求 <strong id="requestCount">0</strong><span id="budgetLimit"></span> · 每天 08:00 北京时间重置</span><span id="bankVersion"></span></div><label class="verbose-toggle"><input type="checkbox" id="showSamples">显示采样与检测记录</label><div id="events" class="events"></div><details id="historyPanel" class="sub-panel" hidden><summary>未监测的历史记录 <span id="historyCount">0</span></summary><p class="hint">已移除监测的账号仅保留历史，不计入当前监测与隔离统计。移除监测不会解除已有暂停。</p><div class="table-scroll"><table><thead><tr><th scope="col">账号</th><th scope="col">记录</th><th scope="col">原因</th><th scope="col">时间</th></tr></thead><tbody id="historyRecords"></tbody></table></div></details></details></section>
-<footer>上游凭据与原始回答不进入巡检记录。管理员访问密钥仅用于连接授权的管理端。</footer>
-</main><script src="state.js"></script><script src="bridge.js"></script><script src="accounts.js"></script><script src="monitor.js"></script><script src="flow.js"></script><script src="app.js"></script></body></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>模型哨兵 · ModelGuard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app" class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <div>
+        <span class="eyebrow">MODELGUARD</span>
+        <h1>模型哨兵</h1>
+      </div>
+    </div>
+    <div class="topbar-state">
+      <span id="connectionBadge" class="badge neutral">连接检测中</span>
+      <span id="monitorBadge" class="badge neutral">等待同步</span>
+      <span id="dashboardScope" class="scope-chip">全站 OpenAI OAuth</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="dirtyHint" class="dirty-hint" hidden>有未保存修改</span>
+      <button id="refreshBtn" class="btn ghost" type="button">刷新</button>
+      <button id="stopBtn" class="btn secondary" type="button" hidden>停止检测</button>
+      <button id="runBtn" class="btn primary" type="button">立即检测</button>
+      <button id="topSaveBtn" class="btn secondary" type="button" hidden>保存设置</button>
+    </div>
+  </header>
+
+  <div id="globalNotice" class="notice hidden" role="status"></div>
+
+  <nav class="tabs" id="tabNav" aria-label="模型哨兵控制台导航">
+    <button class="tab active" data-tab="overview" type="button">总览</button>
+    <button class="tab" data-tab="oauth" type="button">OAuth 账号 <span id="oauthTabCount" class="tab-count">0</span></button>
+    <button class="tab" data-tab="apikey" type="button">API Key 账号 <span id="apiTabCount" class="tab-count">0</span></button>
+    <button class="tab" data-tab="policy" type="button">策略设置</button>
+    <button class="tab" data-tab="activity" type="button">任务与日志</button>
+  </nav>
+
+  <div class="content">
+    <!-- ===================== Overview ===================== -->
+    <section id="panel-overview" class="panel active" aria-labelledby="overviewTitle">
+      <div class="page-head">
+        <div>
+          <h2 id="overviewTitle">账号巡检总览</h2>
+          <p id="overviewSub">自动巡检全部 OpenAI OAuth 账号；指纹不符自动暂停，免费套餐和限流账号自动跳过。</p>
+        </div>
+        <div id="overviewFreshness" class="freshness">等待首次同步</div>
+      </div>
+      <div id="kpiGrid" class="kpi-grid"></div>
+      <div class="grid two">
+        <section class="card">
+          <div class="card-head"><div><h3>当前任务</h3><span class="caption">手动检测与后台复测共用并发</span></div></div>
+          <div id="taskBox" class="card-body"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div><h3>预算与巡检节奏</h3><span class="caption">每轮 3 份有效样本</span></div></div>
+          <div id="budgetBox" class="card-body"></div>
+        </section>
+      </div>
+      <section class="card">
+        <div class="card-head">
+          <div><h3>需要关注</h3><span class="caption">已暂停、指纹不符、采样失败或被策略跳过的账号</span></div>
+          <button id="goOAuthBtn" class="btn link" type="button">查看全部 OAuth</button>
+        </div>
+        <div id="attentionBox" class="card-body"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><div><h3>最近活动</h3><span class="caption">来自审计和采样记录</span></div></div>
+        <div id="recentEvents" class="card-body"></div>
+      </section>
+    </section>
+
+    <!-- ===================== OAuth ===================== -->
+    <section id="panel-oauth" class="panel" aria-labelledby="oauthTitle">
+      <div class="page-head">
+        <div>
+          <h2 id="oauthTitle">OAuth 账号</h2>
+          <p>当前管理密钥可见的全部 OpenAI OAuth 账号自动纳入监测，无需勾选或选择分组。</p>
+        </div>
+        <span id="oauthCount" class="count-pill">0 个账号</span>
+      </div>
+      <section class="card no-pad">
+        <div class="toolbar">
+          <input id="oauthSearch" type="search" placeholder="搜索账号名称、邮箱或 ID" aria-label="搜索 OAuth 账号">
+          <select id="oauthFilter" aria-label="筛选 OAuth 状态">
+            <option value="all">全部状态</option>
+            <option value="attention">需要关注</option>
+            <option value="passed">通过</option>
+            <option value="hold">已暂停调度</option>
+            <option value="skipped">已跳过</option>
+            <option value="free">免费套餐</option>
+            <option value="limited">限流 / 额度已满</option>
+            <option value="failed">采样失败 / 不确定</option>
+          </select>
+          <span id="oauthSummary" class="caption"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" aria-label="OAuth 账号列表">
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>套餐</th>
+                <th>配额</th>
+                <th>调度</th>
+                <th>检测状态</th>
+                <th>恢复</th>
+                <th>下次检测</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="oauthBody"></tbody>
+          </table>
+        </div>
+        <div id="oauthEmpty" class="empty" hidden></div>
+      </section>
+      <div class="legend">
+        <span><i class="dot ok"></i>通过</span>
+        <span><i class="dot warn"></i>需要关注 / 已暂停</span>
+        <span><i class="dot skip"></i>策略跳过</span>
+        <span><i class="dot muted"></i>尚未检测</span>
+      </div>
+    </section>
+
+    <!-- ===================== API Key ===================== -->
+    <section id="panel-apikey" class="panel" aria-labelledby="apiTitle">
+      <div class="page-head">
+        <div>
+          <h2 id="apiTitle">API Key 账号</h2>
+          <p>API Key 账号不会自动加入。需要时在这里手动添加，移除后不再参与巡检和自动恢复。</p>
+        </div>
+        <span id="apiTargetCount" class="count-pill">0 个已添加</span>
+      </div>
+      <div id="apiBridgeNotice" class="notice subtle" role="status"></div>
+      <section class="card no-pad">
+        <div class="table-scroll">
+          <table class="data-table" aria-label="API Key 账号列表">
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>宿主状态</th>
+                <th>请求模型</th>
+                <th>预期指纹</th>
+                <th>监测状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="apiKeyBody"></tbody>
+          </table>
+        </div>
+        <div id="apiKeyEmpty" class="empty" hidden>当前管理密钥范围内没有 API Key 账号。</div>
+      </section>
+      <p class="footnote">API Key 账号的检测需要先安装本机凭据桥接。桥接未就绪时仍可查看账号，但无法添加新的检测目标。</p>
+    </section>
+
+    <!-- ===================== Policy ===================== -->
+    <section id="panel-policy" class="panel" aria-labelledby="policyTitle">
+      <div class="page-head">
+        <div>
+          <h2 id="policyTitle">策略设置</h2>
+          <p>连接管理端、确认自动处置和巡检节奏。保存后立即应用到当前监测进程。</p>
+        </div>
+        <span id="policyVersionBadge" class="scope-chip">策略版本 2</span>
+      </div>
+
+      <form id="policyForm" novalidate>
+        <section class="card">
+          <div class="card-head"><div><h3>管理端连接</h3><span class="caption">读取账号列表、详情并在需要时暂停或恢复调度</span></div></div>
+          <div class="card-body form-grid">
+            <label class="field">
+              <span>管理地址</span>
+              <input id="admin_url" type="url" placeholder="http://127.0.0.1:8080" spellcheck="false" autocomplete="url" required>
+              <small>插件进程访问 Sub2API 的地址；通常保持默认。</small>
+            </label>
+            <label class="field">
+              <span>管理员访问密钥</span>
+              <span class="secret-input">
+                <input id="admin_key" type="password" placeholder="粘贴管理员访问密钥" spellcheck="false" autocomplete="new-password">
+                <button id="toggleAdminKey" class="btn ghost small" type="button" aria-label="显示管理员访问密钥">显示</button>
+              </span>
+              <small>需要 accounts.read；自动暂停和恢复还需要 accounts.status。密钥只保存在宿主配置中。</small>
+            </label>
+          </div>
+          <div class="card-actions">
+            <button id="saveConnectionBtn" class="btn secondary" type="button">保存并测试连接</button>
+            <span id="connectionFeedback" class="caption"></span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><div><h3>监测范围与自动治理</h3><span class="caption">策略保存后生效</span></div></div>
+          <div class="card-body">
+            <div class="scope-box">
+              <div class="scope-line"><strong>自动范围</strong><span>当前管理密钥可见的全部 OpenAI OAuth 账号</span></div>
+              <div class="scope-line"><strong>手动范围</strong><span>仅 API Key 账号，需在“API Key 账号”页手动添加</span></div>
+              <div class="scope-line"><strong>自动跳过</strong><span>免费套餐、宿主限流、上游过载、5 小时或 7 天额度用尽、非 active、已过期</span></div>
+              <div class="scope-line"><strong>暂停不停止</strong><span>指纹不符时暂停新调度，5 分钟后继续复测；连续两轮通过自动恢复；只恢复本插件暂停的账号</span></div>
+            </div>
+            <div class="switch-list">
+              <label class="switch-row">
+                <input id="enabled" type="checkbox">
+                <span><strong>开启定时巡检</strong><small>按正常间隔在后台检测；关闭后仍可在手动检测时按当前策略执行。</small></span>
+              </label>
+              <label class="switch-row">
+                <input id="auto_pause" type="checkbox">
+                <span><strong>指纹不符时自动暂停调度</strong><small>完整一轮 3 份有效样本确认不符后，暂停该账号的新调度；采样失败和判定不确定不触发暂停。</small></span>
+              </label>
+              <label class="switch-row">
+                <input id="auto_recover" type="checkbox">
+                <span><strong>连续两轮通过后自动恢复调度</strong><small>只恢复由本插件因指纹不符而暂停的账号，连续两轮有效通过后恢复。</small></span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><div><h3>检测节奏与预算</h3><span class="caption">估算仅针对会实际采样的账号</span></div></div>
+          <div class="card-body">
+            <div class="form-grid tight">
+              <label class="field">
+                <span>正常巡检间隔（秒）</span>
+                <input id="normal_seconds" type="number" min="300" max="86400" step="any" required>
+                <small>默认 1800 秒（30 分钟）。</small>
+              </label>
+              <label class="field">
+                <span>暂停后复测间隔（秒）</span>
+                <input id="quarantine_seconds" type="number" min="300" max="604800" step="any" required>
+                <small>默认 300 秒（5 分钟），连续两轮通过后恢复。</small>
+              </label>
+              <label class="field">
+                <span>同时检测账号数</span>
+                <input id="concurrency" type="number" min="1" max="8" step="any" required>
+                <small>手动和定时任务共用并发，1–8 个。</small>
+              </label>
+              <label class="field">
+                <span>每日请求上限</span>
+                <input id="daily_requests" type="number" min="3" max="100000" step="any" required>
+                <small>达到上限后等待 UTC 次日重置；预算不足时可跳过部分账号。</small>
+              </label>
+            </div>
+            <div id="budgetEstimate" class="estimate"></div>
+            <details class="advanced">
+              <summary>高级检测参数</summary>
+              <div class="form-grid tight">
+                <label class="field">
+                  <span>失败重试间隔（秒）</span>
+                  <input id="retry_seconds" type="number" min="60" max="86400" step="any" required>
+                </label>
+                <label class="field">
+                  <span>单次请求超时（秒）</span>
+                  <input id="timeout_seconds" type="number" min="10" max="600" step="any" required>
+                </label>
+                <label class="field">
+                  <span>恢复确认最小间隔（秒）</span>
+                  <input id="recovery_spacing_seconds" type="number" min="0" max="604800" step="any" required>
+                  <small>0 表示沿用暂停后复测间隔。</small>
+                </label>
+                <label class="switch-row compact">
+                  <input id="family_match" type="checkbox">
+                  <span><strong>允许家族级匹配</strong><small>默认关闭。会放宽跨代/跨档的同家族匹配标准。</small></span>
+                </label>
+                <label class="field wide-field">
+                  <span>状态目录（留空自动选择）</span>
+                  <input id="data_dir" type="text" autocomplete="off" spellcheck="false" placeholder="例如 /opt/sub2api/data/sub2api-account-guard">
+                  <small>插件进程需有创建和写入权限。首次配置可留空，系统会使用宿主工作目录下的 data/sub2api-account-guard。修改后需要重启监测。</small>
+                </label>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <div class="form-footer">
+          <span id="dirtyLabel" class="dirty-label"></span>
+          <button id="discardBtn" class="btn ghost" type="button">撤销修改</button>
+          <button id="saveSettingsBtn" class="btn primary" type="button">保存设置</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===================== Activity ===================== -->
+    <section id="panel-activity" class="panel" aria-labelledby="activityTitle">
+      <div class="page-head">
+        <div>
+          <h2 id="activityTitle">任务与日志</h2>
+          <p>查看当前采样、手动检测进度、历史审计和账号归档记录。</p>
+        </div>
+        <span id="activityFreshness" class="freshness">等待同步</span>
+      </div>
+      <div class="grid two">
+        <section class="card">
+          <div class="card-head"><div><h3>当前任务</h3><span class="caption">手动检测与后台任务状态</span></div></div>
+          <div id="activityTask" class="card-body"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div><h3>正在采样</h3><span class="caption">实时阶段与尝试次数</span></div></div>
+          <div id="activeSamples" class="card-body"></div>
+        </section>
+      </div>
+      <section class="card">
+        <div class="card-head">
+          <div><h3>活动与审计</h3><span class="caption">最新记录在前</span></div>
+          <label class="checkline"><input id="showSampleEvents" type="checkbox" checked> 显示采样事件</label>
+        </div>
+        <div id="activityEvents" class="card-body event-list"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><div><h3>历史记录</h3><span class="caption">已归档或不再可见账号的保留记录</span></div></div>
+        <div id="historyList" class="card-body"></div>
+      </section>
+    </section>
+  </div>
+</main>
+
+<div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+<aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" hidden>
+  <div class="drawer-head">
+    <div>
+      <span class="eyebrow">ACCOUNT DETAIL</span>
+      <h2 id="drawerTitle">账号详情</h2>
+    </div>
+    <button id="drawerClose" class="btn ghost small" type="button" aria-label="关闭详情">关闭</button>
+  </div>
+  <div id="drawerBody" class="drawer-body"></div>
+</aside>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

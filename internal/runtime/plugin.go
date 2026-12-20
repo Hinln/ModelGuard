@@ -40,6 +40,7 @@ type Plugin struct {
 	pool                 guard.ClientPool
 	groupSyncPending     []int64
 	groupSyncError       string
+	targetSyncError      string
 	accounts             []guard.AccountOption
 	accountsError        string
 	accountsLoading      bool
@@ -147,70 +148,58 @@ func (p *Plugin) refreshAccounts(ctx context.Context, c guard.Config) (int, erro
 	defer p.discoveryMu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.config.AdminURL == c.AdminURL && p.config.AdminKey == c.AdminKey && p.accountsEpoch == epoch && p.accountsRequest == request {
-		p.accountsLoading = false
-		// Shutdown and replaced configurations are not connectivity failures.
-		// An old response must never erase a newer account list or error.
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return len(accounts), ctx.Err()
-		}
-		p.accountsChecked = time.Now().UTC()
-		p.discoveryResultLocked(p.config, err)
-		base, current := c, p.config
-		base.ManualRequestID = ""
-		current.ManualRequestID = ""
-		base.StopRequestID = ""
-		current.StopRequestID = ""
-		syncGroups := len(c.GroupIDs) > 0 && reflect.DeepEqual(base, current)
-		if err != nil {
-			p.accountsError = err.Error()
-			if syncGroups {
-				engine := p.engine
-				p.mu.Unlock()
-				if engine != nil {
-					engine.SetGroupSyncBlocked(true)
-				}
-				p.mu.Lock()
-				if p.accountsEpoch == epoch && p.engine == engine {
-					p.groupSyncError = err.Error()
-				}
-			}
-		} else {
-			p.cacheAccountsLocked(accounts)
-			p.accountsError = ""
-			p.accountsUpdated = time.Now().UTC()
-			if syncGroups {
-				targets, pending, syncErr := guard.TargetsForGroups(c, accounts)
-				engine := p.engine
-				if syncErr == nil && engine != nil {
-					// Control paths may call back into host identity under p.mu.
-					// Never wait for an engine control lock while holding p.mu.
-					p.mu.Unlock()
-					syncErr = engine.UpdateManagedTargets(targets)
-					p.mu.Lock()
-				}
-				if p.accountsEpoch != epoch || p.engine != engine {
-					return len(accounts), err
-				}
-				if syncErr != nil {
-					p.mu.Unlock()
-					if engine != nil {
-						engine.SetGroupSyncBlocked(true)
-					}
-					p.mu.Lock()
-					if p.accountsEpoch != epoch || p.engine != engine {
-						return len(accounts), syncErr
-					}
-					p.groupSyncError = syncErr.Error()
-					return len(accounts), syncErr
-				} else {
-					p.groupSyncError = ""
-					p.groupSyncPending = pending
-				}
-			}
-		}
+	if p.config.AdminURL != c.AdminURL || p.config.AdminKey != c.AdminKey || p.accountsEpoch != epoch || p.accountsRequest != request {
+		return len(accounts), err
 	}
-	return len(accounts), err
+	p.accountsLoading = false
+	// Shutdown and replaced configurations are not connectivity failures.
+	// An old response must never erase a newer account list or error.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return len(accounts), ctx.Err()
+	}
+	p.accountsChecked = time.Now().UTC()
+	p.discoveryResultLocked(p.config, err)
+	base, current := c, p.config
+	base.ManualRequestID = ""
+	current.ManualRequestID = ""
+	base.StopRequestID = ""
+	current.StopRequestID = ""
+	sameConfig := reflect.DeepEqual(base, current)
+	if err != nil {
+		p.accountsError = err.Error()
+		if sameConfig && p.engine != nil {
+			p.targetSyncError = "读取账号列表失败，保留上次监测范围"
+		}
+		return len(accounts), err
+	}
+	p.cacheAccountsLocked(accounts)
+	p.accountsError = ""
+	p.accountsUpdated = time.Now().UTC()
+	if !sameConfig {
+		return len(accounts), nil
+	}
+	// Production scope: every supported OpenAI OAuth account is automatic;
+	// API Key accounts are included only through explicit Config.Targets.
+	targets, syncErr := guard.TargetsForScope(c, accounts)
+	engine := p.engine
+	if syncErr == nil && engine != nil {
+		// Control paths may call back into host identity under p.mu.
+		// Never wait for an engine control lock while holding p.mu.
+		p.mu.Unlock()
+		syncErr = engine.UpdateManagedTargets(targets)
+		p.mu.Lock()
+	}
+	if p.accountsEpoch != epoch || p.engine != engine {
+		return len(accounts), syncErr
+	}
+	if syncErr != nil {
+		p.targetSyncError = syncErr.Error()
+		return len(accounts), syncErr
+	}
+	p.targetSyncError = ""
+	p.groupSyncPending = nil
+	p.groupSyncError = ""
+	return len(accounts), nil
 }
 func (p *Plugin) ValidateConfig(ctx context.Context, r *v1.ValidateConfigRequest) (*v1.ValidateConfigResponse, error) {
 	c, err := guard.ParseConfig(r.ConfigJson, p.detector)
@@ -260,10 +249,10 @@ func (p *Plugin) ApplyConfig(ctx context.Context, r *v1.ApplyConfigRequest) (*v1
 	newManual := c.ManualRequestID != "" && c.ManualRequestID != old.ManualRequestID
 	newStop := c.StopRequestID != "" && c.StopRequestID != old.StopRequestID
 	if done != nil && newManual && !newStop && (engine == nil || engine.ManualBusy.Load()) {
-		return &v1.ApplyConfigResponse{Message: "请先保存检测账号，或等待当前检测完成"}, nil
+		return &v1.ApplyConfigResponse{Message: "请先保存连接并启用监测，或等待当前检测完成"}, nil
 	}
 	actionOnly := reflect.DeepEqual(withoutActions(old), withoutActions(c))
-	needsEngine := c.Enabled || len(c.Targets) > 0 || len(c.GroupIDs) > 0
+	needsEngine := c.Enabled || strings.TrimSpace(c.AdminKey) != "" || len(c.Targets) > 0 || len(c.GroupIDs) > 0
 	if done != nil && sameRuntimeAuthority(old, c) && (engine != nil || !needsEngine) {
 		// Discovery performs network I/O before this lock. Serialize only its
 		// commit with a soft config commit, so old membership cannot overwrite
@@ -278,6 +267,8 @@ func (p *Plugin) ApplyConfig(ctx context.Context, r *v1.ApplyConfigRequest) (*v1
 		p.mu.Lock()
 		p.config = c
 		p.saveCommandsLocked(old, c)
+		accountsSnapshot := append([]guard.AccountOption(nil), p.accounts...)
+		accountsLoaded := !p.accountsUpdated.IsZero()
 		if !actionOnly {
 			p.accountsEpoch++
 			p.discoveryFailures = 0
@@ -286,6 +277,18 @@ func (p *Plugin) ApplyConfig(ctx context.Context, r *v1.ApplyConfigRequest) (*v1
 			p.wakeDiscoveryLocked(true)
 		}
 		p.mu.Unlock()
+		// Apply manual API Key additions/removals immediately from the cached
+		// inventory instead of waiting for the next discovery tick. OAuth
+		// membership itself is refreshed by the background discovery loop.
+		if engine != nil && !actionOnly && accountsLoaded {
+			if targets, syncErr := guard.TargetsForScope(c, accountsSnapshot); syncErr == nil {
+				_ = engine.UpdateManagedTargets(targets)
+			} else {
+				p.mu.Lock()
+				p.targetSyncError = syncErr.Error()
+				p.mu.Unlock()
+			}
+		}
 		message := "配置已保存并应用，当前检测继续执行"
 		if actionOnly {
 			message = "操作请求已保存"
@@ -330,7 +333,7 @@ func (p *Plugin) ApplyConfig(ctx context.Context, r *v1.ApplyConfigRequest) (*v1
 	message := "配置已保存；定时检测已关闭，可手动检测"
 	if c.Enabled {
 		message = "配置已保存；定时检测将在 60 秒后开始"
-	} else if len(c.Targets) == 0 {
+	} else if strings.TrimSpace(c.AdminKey) == "" {
 		message = "连接信息已保存，请加载账号"
 	}
 	return &v1.ApplyConfigResponse{Applied: true, Message: message}, nil
@@ -340,7 +343,7 @@ func (p *Plugin) start(c guard.Config) (*guard.Engine, error) {
 	// Keep existing ownership/history visible even after the last target is
 	// deselected. An unconfigured fresh installation need not create a store.
 	_, stateErr := os.Stat(filepath.Join(c.DataDir, "state.json"))
-	if c.Enabled || len(c.Targets) > 0 || len(c.GroupIDs) > 0 || !os.IsNotExist(stateErr) {
+	if c.Enabled || strings.TrimSpace(c.AdminKey) != "" || len(c.Targets) > 0 || len(c.GroupIDs) > 0 || !os.IsNotExist(stateErr) {
 		admin := guard.NewAdmin(c)
 		enrich := func(ctx context.Context, a *guard.Account, fresh bool) error {
 			if a.Type == "apikey" {
@@ -367,6 +370,7 @@ func (p *Plugin) start(c guard.Config) (*guard.Engine, error) {
 		if err != nil {
 			return nil, err
 		}
+		e.EnableExternalTargets()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -382,6 +386,7 @@ func (p *Plugin) start(c guard.Config) (*guard.Engine, error) {
 	p.accountsEpoch++
 	p.groupSyncPending = nil
 	p.groupSyncError = ""
+	p.targetSyncError = ""
 	p.accountsLoading = strings.TrimSpace(c.AdminKey) != ""
 	p.discoveryWake = make(chan struct{}, 1)
 	p.discoveryRefresh = false
@@ -453,7 +458,13 @@ func (p *Plugin) TestConfig(ctx context.Context, r *v1.TestConfigRequest) (*v1.T
 		}
 		if engine == nil {
 			meta["code"] = "runtime_unavailable"
-			return p.testResponse(start, false, "监测服务尚未就绪，请先选择账号并保存", meta), nil
+			return p.testResponse(start, false, "监测服务尚未就绪，请先保存连接并启用监测", meta), nil
+		}
+		// The first manual click may follow a fresh start before the first
+		// asynchronous discovery has published the automatic OAuth targets.
+		// Refresh once from the already committed config if the scope is empty.
+		if len(engine.ManagedTargets()) == 0 {
+			_, _ = p.refreshAccounts(ctx, c)
 		}
 		if err := engine.RequestManual(request); err != nil {
 			meta["code"] = "manual_not_accepted"
@@ -464,7 +475,7 @@ func (p *Plugin) TestConfig(ctx context.Context, r *v1.TestConfigRequest) (*v1.T
 		p.mu.Unlock()
 		meta["code"] = "manual_queued"
 		meta["accepted"] = true
-		return p.testResponse(start, true, "已加入检测队列，将按并发上限逐个检测已选账号", meta), nil
+		return p.testResponse(start, true, "已加入检测队列，将按并发上限逐个检测当前监测账号", meta), nil
 	}
 	// v1's iframe bridge tests saved configuration. Reject a stale request
 	// rather than presenting its result as the current runtime's connection.
@@ -482,13 +493,7 @@ func (p *Plugin) TestConfig(ctx context.Context, r *v1.TestConfigRequest) (*v1.T
 		meta["code"] = connectionErrorCode(err.Error())
 		return p.testResponse(start, false, err.Error(), meta), nil
 	}
-	selected := 0
-	for _, t := range c.Targets {
-		if t.Enabled {
-			selected++
-		}
-	}
-	message := fmt.Sprintf("管理端已连接，读取到 %d 个授权账号；已选择 %d 个检测目标", n, selected)
+	message := fmt.Sprintf("管理端已连接，读取到 %d 个 OpenAI 授权账号；全部 OAuth 账号将自动纳入监测", n)
 	meta["code"] = "connection_ready"
 	return p.testResponse(start, true, message, meta), nil
 }

@@ -62,6 +62,10 @@ func (e *Engine) Snapshot() string {
 	}
 	payload := map[string]any{
 		"enabled": c.Enabled, "auto_pause": c.AutoPause, "auto_recover": c.AutoRecover,
+		"policy_version": c.PolicyVersion,
+		"normal_seconds": c.NormalSeconds, "retry_seconds": c.RetrySeconds,
+		"quarantine_seconds": c.QuarantineSeconds, "timeout_seconds": c.TimeoutSeconds,
+		"daily_requests": c.DailyRequests,
 		"recovery_spacing_seconds": c.RecoverySpacingSeconds, "family_match": c.FamilyMatch,
 		"last_error": lastError, "storage_error": e.storageError,
 		"active_sample": first, "active_samples": active, "batch": batch,

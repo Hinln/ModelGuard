@@ -121,14 +121,14 @@ func TestAdaptiveDiscoveryPolicy(t *testing.T) {
 		delay     time.Duration
 		suspended bool
 	}{
-		{"manual", nil, 0, nil, 120 * time.Second, false},
-		{"groups", []int64{2}, 0, nil, 15 * time.Second, false},
+		{"auto scope", nil, 0, nil, 60 * time.Second, false},
+		{"legacy groups ignored", []int64{2}, 0, nil, 60 * time.Second, false},
 		{"first failure", nil, 1, errors.New("network"), 10 * time.Second, false},
 		{"backoff", nil, 4, errors.New("network"), 80 * time.Second, false},
 		{"cap", nil, 100, errors.New("network"), 300 * time.Second, false},
 		{"retry after", nil, 2, &guard.AdminHTTPError{StatusCode: 429, RetryAfter: 450 * time.Second}, 450 * time.Second, false},
-		{"unauthorized", nil, 1, &guard.AdminHTTPError{StatusCode: 401}, 120 * time.Second, true},
-		{"forbidden", []int64{2}, 2, &guard.AdminHTTPError{StatusCode: 403}, 15 * time.Second, true},
+		{"unauthorized", nil, 1, &guard.AdminHTTPError{StatusCode: 401}, 60 * time.Second, true},
+		{"forbidden", []int64{2}, 2, &guard.AdminHTTPError{StatusCode: 403}, 60 * time.Second, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestManualRefreshReleasesDiscoveryAuthSuspension(t *testing.T) {
 	p.mu.RLock()
 	suspended, interval := p.discoverySuspended, p.discoveryInterval
 	p.mu.RUnlock()
-	if suspended || interval != manualDiscoveryInterval {
+	if suspended || interval != scopeDiscoveryInterval {
 		t.Fatal("manual refresh did not restore discovery")
 	}
 	if calls.Load() != before+1 {

@@ -19,7 +19,7 @@ func TestDiscoveryWithMonitoringDisabledAndPassiveHealth(t *testing.T) {
 	}))
 	defer s.Close()
 	api, _ := grpcFixture(t)
-	cfg, _ := json.Marshal(map[string]any{"admin_url": s.URL, "admin_key": "key", "enabled": false})
+	cfg, _ := json.Marshal(map[string]any{"admin_url": s.URL, "admin_key": "key", "enabled": false, "data_dir": t.TempDir()})
 	applied, err := api.ApplyConfig(context.Background(), &v1.ApplyConfigRequest{ConfigJson: cfg})
 	if err != nil || !applied.Applied {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestDiscoveryWithMonitoringDisabledAndPassiveHealth(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(snapshot["accounts"].([]any)) != 1 || snapshot["target_count"] != float64(0) || snapshot["monitoring_state"] != "disabled" {
+	if len(snapshot["accounts"].([]any)) != 1 || snapshot["target_count"] != float64(1) || snapshot["monitoring_state"] != "disabled" {
 		t.Fatal(snapshot)
 	}
 	before := requests.Load()
@@ -53,7 +53,7 @@ func TestDiagnosticRejectsInvalidKeyWithoutTargets(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }))
 	defer s.Close()
 	api, _ := grpcFixture(t)
-	cfg, _ := json.Marshal(map[string]any{"admin_url": s.URL, "admin_key": "invalid"})
+	cfg, _ := json.Marshal(map[string]any{"admin_url": s.URL, "admin_key": "invalid", "data_dir": t.TempDir()})
 	r, err := api.TestConfig(context.Background(), &v1.TestConfigRequest{ConfigJson: cfg})
 	if err != nil || r.Success {
 		t.Fatal("invalid key falsely passed")

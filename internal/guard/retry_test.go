@@ -62,8 +62,8 @@ func TestExistingIsolationFailureRetriesSoonWithoutLosingOwnership(t *testing.T)
 	*v = "indeterminate"
 	tick(t, e)
 	r := e.Store.State.Records[1]
-	if !r.Hold || r.Status != "inconclusive" || r.RecoveryPasses != 0 || a.pauses != 1 || a.resumes != 0 || r.NextAt.Sub(r.CheckedAt) != time.Duration(e.Config.RetrySeconds)*time.Second {
-		t.Fatal("failure misclassified or delayed six hours", r)
+	if !r.Hold || r.Status != "inconclusive" || r.RecoveryPasses != 0 || a.pauses != 1 || a.resumes != 0 || r.NextAt.Sub(r.CheckedAt) != time.Duration(e.Config.QuarantineSeconds)*time.Second {
+		t.Fatal("paused-account failure cadence not applied", r)
 	}
 	*v = "match"
 	tick(t, e)

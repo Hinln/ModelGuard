@@ -57,7 +57,14 @@ func (e *Engine) UpdateConfig(c Config) error {
 	// Preserve old membership long enough to invalidate removed generations.
 	oldTargets := append([]Target(nil), e.targetsLocked()...)
 	e.Config = c
-	if len(c.GroupIDs) == 0 {
+	if e.externalTargets {
+		// Membership is derived from the current account inventory by the
+		// runtime and published through UpdateManagedTargets. Soft settings
+		// stay hot-applied without reinterpreting legacy group/target fields.
+		if !e.managedTargetsSet {
+			e.managedTargets, e.managedTargetsSet = oldTargets, true
+		}
+	} else if len(c.GroupIDs) == 0 {
 		next := append([]Target{}, c.Targets...)
 		sort.Slice(next, func(i, j int) bool { return next[i].AccountID < next[j].AccountID })
 		if !e.managedTargetsSet {
@@ -84,11 +91,16 @@ func (e *Engine) UpdateConfig(c Config) error {
 		if e.inFlight[id] || r.CheckedAt.IsZero() || r.Status == StatusArchived {
 			continue
 		}
+		// Policy skips carry reset-aware schedules; a settings save must not
+		// shorten a rate-limit or quota wait.
+		if r.Gate != nil {
+			continue
+		}
 		interval := c.RetrySeconds
 		switch r.Status {
 		case StatusPassed:
 			interval = c.NormalSeconds
-		case StatusQuarantined, StatusRecoveryReady:
+		case StatusRecovering, StatusQuarantined, StatusRecoveryReady:
 			interval = c.QuarantineSeconds
 		}
 		// A settings-only save must not reset completed-round timing to now.

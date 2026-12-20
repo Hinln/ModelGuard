@@ -4,15 +4,74 @@ import (
 	"errors"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
+
+	"github.com/cyeinfpro/ModelGuard/internal/metadata"
 )
+
+const maxManagedTargets = 1000
+
+// EnableExternalTargets switches the engine to runtime-managed membership. The
+// runtime discovers all OpenAI OAuth accounts and the explicitly selected API
+// Key accounts, then publishes them through UpdateManagedTargets.
+func (e *Engine) EnableExternalTargets() {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	e.externalTargets = true
+	e.managedTargetsSet = true
+	e.managedTargets = []Target{}
+	e.wakeScheduler()
+}
+
+// TargetsForScope builds the production monitoring scope: every supported
+// OpenAI OAuth account is included automatically; API Key accounts are included
+// only when explicitly enabled in Config.Targets. A configured OAuth target is
+// kept as an optional request/expected-model override, but its Enabled flag does
+// not control membership.
+func TargetsForScope(c Config, accounts []AccountOption) ([]Target, error) {
+	overrides := make(map[int64]Target, len(c.Targets))
+	for _, t := range c.Targets {
+		overrides[t.AccountID] = t
+	}
+	seen := make(map[int64]bool, len(accounts))
+	targets := []Target{}
+	for _, a := range accounts {
+		if a.ID <= 0 || seen[a.ID] {
+			return nil, errors.New("账号列表包含无效或重复 ID；保留原监测目标")
+		}
+		seen[a.ID] = true
+		if !a.Supported {
+			continue
+		}
+		override, hasOverride := overrides[a.ID]
+		switch a.Type {
+		case "oauth":
+			target := Target{AccountID: a.ID, Model: metadata.Defaults.OAuthModel, Expected: metadata.Defaults.OAuthExpected, Enabled: true}
+			if hasOverride && strings.TrimSpace(override.Model) != "" && strings.TrimSpace(override.Expected) != "" {
+				target.Model = override.Model
+				target.Expected = override.Expected
+			}
+			targets = append(targets, target)
+		case "apikey":
+			if hasOverride && override.Enabled && strings.TrimSpace(override.Model) != "" && strings.TrimSpace(override.Expected) != "" {
+				targets = append(targets, override)
+			}
+		}
+	}
+	if len(targets) > maxManagedTargets {
+		return nil, errors.New("监测账号数超过上限；请减少 API Key 手动目标")
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].AccountID < targets[j].AccountID })
+	return targets, nil
+}
 
 // targetsLocked never mutates Config; discovery and workers share only stateMu-protected snapshots.
 func (e *Engine) targetsLocked() []Target {
 	if e.managedTargetsSet {
 		return e.managedTargets
 	}
-	if len(e.Config.GroupIDs) > 0 {
+	if e.externalTargets || len(e.Config.GroupIDs) > 0 {
 		return nil
 	} // Membership must be confirmed before the first sample.
 	return e.Config.Targets
@@ -23,7 +82,7 @@ func (e *Engine) ManagedTargets() []Target {
 	return append([]Target{}, e.targetsLocked()...)
 }
 func (e *Engine) targetEnabledLocked(id int64) bool {
-	if len(e.Config.GroupIDs) > 0 && e.groupSyncBlocked {
+	if !e.externalTargets && len(e.Config.GroupIDs) > 0 && e.groupSyncBlocked {
 		return false
 	}
 	for _, t := range e.targetsLocked() {
@@ -40,12 +99,12 @@ func (e *Engine) targetGenerationLocked(id int64) uint64 { return e.targetGenera
 func (e *Engine) UpdateManagedTargets(targets []Target) error {
 	next := append([]Target{}, targets...)
 	sort.Slice(next, func(i, j int) bool { return next[i].AccountID < next[j].AccountID })
-	if len(next) > 100 {
-		return errors.New("分组成员超过 100 个；保留原监测目标")
+	if len(next) > maxManagedTargets {
+		return errors.New("监测账号数超过上限；保留原监测目标")
 	}
 	for i, t := range next {
 		if t.AccountID <= 0 || (i > 0 && next[i-1].AccountID == t.AccountID) {
-			return errors.New("分组成员 ID 无效")
+			return errors.New("监测账号 ID 无效")
 		}
 	}
 	e.stateMu.Lock()
@@ -91,7 +150,7 @@ func (e *Engine) updateManagedTargetsLocked(next []Target) error {
 		if !present || !t.Enabled {
 			if r.Status != "archived" {
 				r.Status = "archived"
-				r.Reason = "账号已删除、移出配置分组或取消监测；历史和隔离证据保留"
+				r.Reason = "账号已删除或退出监测范围；历史和隔离证据保留"
 				r.RecoveryPasses = 0
 				e.Store.Event(id, "target_archived", r.Reason, now)
 				changed = true

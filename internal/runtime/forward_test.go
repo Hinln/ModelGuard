@@ -138,7 +138,7 @@ func TestRealGRPCConfigAndHealth(t *testing.T) {
 	}
 	a, err := api.ApplyConfig(context.Background(), &v1.ApplyConfigRequest{ConfigJson: v.NormalizedConfigJson})
 	if err != nil || !a.Applied {
-		t.Fatal("apply failed")
+		t.Fatalf("apply failed: %+v (%v)", a, err)
 	}
 	h, err := api.Health(context.Background(), &v1.HealthRequest{})
 	if err != nil || !h.Healthy || strings.Contains(h.StatusJson, "admin_key") {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -19,10 +20,13 @@ type Target struct {
 	Expected  string `json:"expected"`
 	Enabled   bool   `json:"enabled"`
 }
+const CurrentPolicyVersion = 2
+
 type Config struct {
 	GroupIDs               []int64  `json:"group_ids,omitempty"`
 	GroupModel             string   `json:"group_model,omitempty"`
 	GroupExpected          string   `json:"group_expected,omitempty"`
+	PolicyVersion          int      `json:"policy_version,omitempty"`
 	Concurrency            int      `json:"concurrency"`
 	TestKey                string   `json:"test_key,omitempty"`
 	ManualRequestID        string   `json:"manual_request_id,omitempty"`
@@ -44,11 +48,24 @@ type Config struct {
 	Targets                []Target `json:"targets"`
 }
 
+func defaultDataDir() string {
+	if configured := strings.TrimSpace(os.Getenv("MODEL_GUARD_DATA_DIR")); configured != "" && filepath.IsAbs(configured) && filepath.Clean(configured) != string(filepath.Separator) {
+		return filepath.Clean(configured)
+	}
+	if wd, err := os.Getwd(); err == nil && filepath.IsAbs(wd) {
+		return filepath.Join(wd, "data", "sub2api-account-guard")
+	}
+	return "/app/data/sub2api-account-guard"
+}
+
 func DefaultConfig() Config {
-	return Config{Concurrency: 3, AutoRecover: true, AdminURL: "http://127.0.0.1:8080", DataDir: "/app/data/sub2api-account-guard", NormalSeconds: 1800, RetrySeconds: 120, QuarantineSeconds: 21600, TimeoutSeconds: 180, DailyRequests: 2000, Targets: []Target{}}
+	return Config{PolicyVersion: CurrentPolicyVersion, Concurrency: 3, AutoRecover: true, AdminURL: "http://127.0.0.1:8080", DataDir: defaultDataDir(), NormalSeconds: 1800, RetrySeconds: 120, QuarantineSeconds: 300, TimeoutSeconds: 180, DailyRequests: 20000, Targets: []Target{}}
 }
 func ParseConfig(raw []byte, detector *fingerprint.Detector) (Config, error) {
 	c := DefaultConfig()
+	// A versioned config keeps its explicit policy. Legacy configs without a
+	// policy_version are migrated once to the requested auto-governance policy.
+	c.PolicyVersion = 0
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
@@ -71,6 +88,18 @@ func ParseConfig(raw []byte, detector *fingerprint.Detector) (Config, error) {
 		return c, errors.New("管理地址只允许 HTTPS 或本机 HTTP")
 	}
 	c.PauseUnavailable = false // Retained only to read old configurations; failures never isolate.
+	// Configurations created before the auto-governance policy (no
+	// policy_version) are migrated once. A versioned save later keeps explicit
+	// user choices, including AutoPause=false.
+	if c.PolicyVersion < CurrentPolicyVersion {
+		c.AutoPause = true
+		c.AutoRecover = true
+		c.QuarantineSeconds = 300
+		if c.DailyRequests < 20000 {
+			c.DailyRequests = 20000
+		}
+		c.PolicyVersion = CurrentPolicyVersion
+	}
 	c.AdminURL = strings.TrimRight(c.AdminURL, "/")
 	if !filepath.IsAbs(c.DataDir) || filepath.Clean(c.DataDir) == "/" {
 		return c, errors.New("数据目录必须为绝对路径且不能为根目录")
@@ -78,7 +107,7 @@ func ParseConfig(raw []byte, detector *fingerprint.Detector) (Config, error) {
 	if c.Concurrency < 1 || c.Concurrency > 8 {
 		return c, errors.New("并行账号数必须为 1 到 8")
 	}
-	if c.NormalSeconds < 300 || c.NormalSeconds > 86400 || c.RetrySeconds < 60 || c.RetrySeconds > 86400 || c.QuarantineSeconds < 300 || c.QuarantineSeconds > 604800 || c.TimeoutSeconds < 10 || c.TimeoutSeconds > 600 || c.DailyRequests < 3 || c.DailyRequests > 10000 {
+	if c.NormalSeconds < 300 || c.NormalSeconds > 86400 || c.RetrySeconds < 60 || c.RetrySeconds > 86400 || c.QuarantineSeconds < 300 || c.QuarantineSeconds > 604800 || c.TimeoutSeconds < 10 || c.TimeoutSeconds > 600 || c.DailyRequests < 3 || c.DailyRequests > 100000 {
 		return c, errors.New("检测间隔、超时或每日请求预算超出允许范围")
 	}
 	if c.RecoverySpacingSeconds < 0 || c.RecoverySpacingSeconds > 604800 {
@@ -87,8 +116,8 @@ func ParseConfig(raw []byte, detector *fingerprint.Detector) (Config, error) {
 	if len(c.ManualRequestID) > 64 || len(c.StopRequestID) > 64 {
 		return c, errors.New("检测请求标识过长")
 	}
-	if len(c.Targets) > 100 {
-		return c, errors.New("最多配置 100 个账号")
+	if len(c.Targets) > maxManagedTargets {
+		return c, errors.New("最多配置 1000 个账号")
 	}
 	if len(c.GroupIDs) > 100 {
 		return c, errors.New("最多配置 100 个分组")

@@ -19,6 +19,7 @@ type Engine struct {
 	reservedRequests  int
 	managedTargets    []Target
 	managedTargetsSet bool
+	externalTargets   bool
 	targetGenerations map[int64]uint64
 	groupSyncBlocked  bool
 
@@ -258,10 +259,22 @@ func (e *Engine) tickTargets(ctx context.Context, now time.Time, selected []Targ
 			return e.save()
 		}
 		if r.Pending {
-			r.Pending = false
-			r.RecoveryPasses = 0
-			r.Reason = "已重新读取调度状态，继续由插件管理"
-			e.Store.Event(a.ID, "reconcile", r.Reason, now)
+			if !a.Schedulable {
+				r.Pending = false
+				r.Hold = true
+				if r.PausedAt.IsZero() {
+					r.PausedAt = now
+				}
+				r.RecoveryPasses = 0
+				r.Status = StatusQuarantined
+				r.Reason = "已确认本插件的暂停回执，纳入恢复管理"
+				e.Store.Event(a.ID, "pause_confirmed", r.Reason, now)
+			} else {
+				r.Pending = false
+				r.RecoveryPasses = 0
+				r.Reason = "暂停回执未生效，重新读取调度状态"
+				e.Store.Event(a.ID, "reconcile", r.Reason, now)
+			}
 		}
 		if r.Hold && a.Schedulable {
 			r.Hold = false
@@ -269,27 +282,23 @@ func (e *Engine) tickTargets(ctx context.Context, now time.Time, selected []Targ
 			r.Unavailable = 0
 			r.RecoveryPasses = 0
 			r.PauseUpdatedAt = ""
-			e.Store.Event(a.ID, "external_resume", "账号已由外部恢复，清除本插件隔离计数", now)
+			r.PausedAt = time.Time{}
+			r.Gate = nil
+			e.Store.Event(a.ID, "external_resume", "账号已由外部恢复，清除本插件暂停记录", now)
 		}
-		if a.Status != "active" || (a.ExpiresAt != nil && !now.Before(*a.ExpiresAt)) {
-			r.Status = "skipped"
+		if r.Hold && (r.Status == "external_change" || r.Status == "pause_uncertain") {
+			// Legacy protection records require two fresh valid rounds.
 			r.RecoveryPasses = 0
-			r.Reason = "账号非 active 或已过期"
-			return e.save()
+			r.RecoveryAt = time.Time{}
 		}
-		// Enabled targets are explicitly managed by the plugin. General account
-		// updates and external scheduling pauses do not revoke that authority.
-		// Legacy uncertain/external-change holds require two fresh valid rounds.
-		if !a.Schedulable && (!r.Hold || r.Status == "external_change" || r.Status == "pause_uncertain") {
-			r.Hold = true
-			r.RecoveryPasses = 0
-			r.Status = "quarantined"
-			r.Reason = "账号已纳入插件暂停管理，连续两轮有效通过后恢复"
-			e.Store.Event(a.ID, "managed_pause", r.Reason, now)
+		if gate := evaluatePolicyGate(a, r.Hold, now, c); gate.Gate != nil {
+			applyPolicyGate(r, gate, now)
 			if err := e.save(); err != nil {
 				return err
 			}
+			return nil
 		}
+		r.Gate = nil
 		// Do not spend the remainder on a round that cannot collect all three samples.
 		used := 0
 		if e.Store.State.Day == time.Now().UTC().Format("2006-01-02") {
@@ -427,12 +436,16 @@ func (e *Engine) pause(ctx context.Context, before Account, r *Record, now time.
 		return ctx.Err()
 	}
 	if !latest.Schedulable {
-		r.Hold = true
+		// Ownership matters: an external pause must not be adopted into the
+		// plugin's automatic recovery set.
+		r.Hold = false
 		r.Pending = false
 		r.RecoveryPasses = 0
-		r.Status = "quarantined"
-		r.Reason = "账号已暂停，纳入插件管理，无需重复暂停"
-		e.Store.Event(r.AccountID, "managed_pause", r.Reason, now)
+		r.Status = StatusSkipped
+		r.Gate = &GateInfo{Code: "external_pause", Reason: "账号已被外部暂停，不纳入本插件自动恢复"}
+		r.Reason = r.Gate.Reason
+		r.NextAt = now.Add(time.Duration(e.Config.RetrySeconds) * time.Second)
+		e.Store.Event(r.AccountID, "external_pause", r.Reason, now)
 		return e.save()
 	}
 	if latest.Status != "active" || (latest.ExpiresAt != nil && !time.Now().Before(*latest.ExpiresAt)) {
@@ -510,6 +523,8 @@ func (e *Engine) recover(ctx context.Context, r *Record, now time.Time, generati
 		r.Hold = false
 		r.Pending = false
 		r.RecoveryPasses = 0
+		r.PausedAt = time.Time{}
+		r.PauseUpdatedAt = ""
 		r.Status = "passed"
 		r.Reason = "读取确认账号已可调度，无需重复恢复"
 		e.Store.Event(r.AccountID, "resume_reconciled", r.Reason, now)
@@ -555,6 +570,7 @@ func (e *Engine) recover(ctx context.Context, r *Record, now time.Time, generati
 	r.Status = "passed"
 	r.RecoveryPasses = 0
 	r.PauseUpdatedAt = ""
+	r.PausedAt = time.Time{}
 	r.Failures = 0
 	r.Unavailable = 0
 	r.NextAt = now.Add(time.Duration(e.Config.NormalSeconds) * time.Second)
